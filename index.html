@@ -2378,7 +2378,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   // 합치기 기준파일 형식별 열 위치 (올웨이즈 / TOGLE / 토스 자동 인식)
   function detectMergeCols(ws) {
     var c = detectOrderCols(ws);
-    return { PRODUCT_NAME: c.PRODUCT_NAME, OPTION: (c.OPTION != null ? c.OPTION : -1), RECEIVER: c.RECEIVER, RECEIVER_PHONE: c.RECEIVER_PHONE, ADDRESS: (c.ADDRESS != null ? c.ADDRESS : -1), COURIER: c.COURIER, TRACKING: c.TRACKING, STATUS: (c.STATUS != null ? c.STATUS : -1), STATUS_VALUE: (c.STATUS_VALUE || ""), ORDER_NO: (c.ORDER_NO != null ? c.ORDER_NO : -1), dataStart: c.dataStart, format: c.format };
+    return { PRODUCT_NAME: c.PRODUCT_NAME, OPTION: (c.OPTION != null ? c.OPTION : -1), RECEIVER: c.RECEIVER, RECEIVER_PHONE: c.RECEIVER_PHONE, ADDRESS: (c.ADDRESS != null ? c.ADDRESS : -1), COURIER: c.COURIER, TRACKING: c.TRACKING, STATUS: (c.STATUS != null ? c.STATUS : -1), STATUS_VALUE: (c.STATUS_VALUE || ""), ORDER_NO: (c.ORDER_NO != null ? c.ORDER_NO : -1), ORDER_TIME: (c.ORDER_TIME != null ? c.ORDER_TIME : -1), dataStart: c.dataStart, format: c.format };
   }
 
   function normPhone(v) {
@@ -2695,14 +2695,14 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       Object.keys(combinedOrder).forEach(function (k) { combinedOrder[k].forEach(function (x) { x.used = false; }); });
 
       var outputs = [];
-      var totAll = 0, matchedAll = 0, unmatchedAll = [];
+      var totAll = 0, matchedAll = 0, unmatchedAll = [], skippedAll = [];
 
       baseStates.forEach(function (bs) {
         var wb = XLSX.read(bs.buffer, { type: "array", sheetStubs: true });
         var ws = wb.Sheets[wb.SheetNames[0]];
         var range = XLSX.utils.decode_range(ws["!ref"]);
         var mc = detectMergeCols(ws); // 올웨이즈/TOGLE/토스 열 자동 인식
-        var matched = 0, unmatched = [], pending = [];
+        var matched = 0, unmatched = [], pending = [], skipped = [];
         // 매칭된 송장을 해당 행에 기입(운송장번호·택배사·주문상태)
         var applyMatch = function (rr, chosen, rowCat, nameVal) {
           chosen.used = true;
@@ -2743,7 +2743,14 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         };
         for (var r = mc.dataStart; r <= range.e.r; r++) {
           var nameCell = ws[XLSX.utils.encode_cell({ r: r, c: mc.PRODUCT_NAME })];
-          if (!nameCell || !nameCell.v) continue;
+          if (!nameCell || !nameCell.v) {
+            // 상품명 칸은 비었는데 수령인/전화/주소엔 값이 있으면 → 상품명 열을 잘못 읽어 조용히 건너뛴 행일 수 있음(열 인식 확인 필요)
+            var _rc = ws[XLSX.utils.encode_cell({ r: r, c: mc.RECEIVER })];
+            var _pc = ws[XLSX.utils.encode_cell({ r: r, c: mc.RECEIVER_PHONE })];
+            var _ac = (mc.ADDRESS != null && mc.ADDRESS >= 0) ? ws[XLSX.utils.encode_cell({ r: r, c: mc.ADDRESS })] : null;
+            if ((_rc && _rc.v) || (_pc && _pc.v) || (_ac && _ac.v)) skipped.push({ row: r + 1, name: (_rc && _rc.v) || "(이름 없음)", phone: (_pc && _pc.v) || "", addr: (_ac && _ac.v) || "" });
+            continue;
+          }
           var phoneCell = ws[XLSX.utils.encode_cell({ r: r, c: mc.RECEIVER_PHONE })];
           var phone = normPhone(phoneCell && phoneCell.v);
           // 카테고리: 상품명만으로 못 정하면(과메기는 미수가 옵션칸에 있음) 옵션까지 합쳐 재판정
@@ -2799,10 +2806,15 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
             applyMatch(r, chosen, rowCat, nameCell.v);
           } else {
             // 1차(상품분류 엄격)에서 놓침 → 2차 구제 대상으로 보류(신원일치 + 주인이 유일한 미사용 송장이면 매칭)
+            var _schl = /지정일/.test(String(nameCell.v) + " " + optText); // 지정일배송 = 발송예정(누락 아님)
+            var _otc = (mc.ORDER_TIME != null && mc.ORDER_TIME >= 0) ? ws[XLSX.utils.encode_cell({ r: r, c: mc.ORDER_TIME })] : null;
             pending.push({
               r: r, phone: phone, rname: rname, rnameRaw: rnameRaw, raddr: raddr, rowCat: rowCat, nameVal: nameCell.v,
               dispName: (receiverCell && receiverCell.v) || "(이름 없음)",
-              dispPhone: (phoneCell && phoneCell.v) || ""
+              dispPhone: (phoneCell && phoneCell.v) || "",
+              dispAddr: (addrCell && addrCell.v) || "",
+              orderTime: (_otc && _otc.v != null) ? String(_otc.v) : "",
+              scheduled: _schl
             });
           }
         }
@@ -2841,7 +2853,13 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
             if (p.cands.length === 1 && cc[cl.indexOf(p.cands[0])] === 1) {
               applyMatch(p.r, p.cands[0], p.rowCat, p.nameVal); // 신원일치 + 유일한 미사용 송장 → 구제
             } else {
-              unmatched.push({ name: p.dispName, phone: p.dispPhone, product: p.nameVal });
+              var reason;
+              if (p.scheduled) reason = "발송예정(지정일배송)";
+              else {
+                var hasId = (p.phone && combinedPhone[p.phone] && combinedPhone[p.phone].length) || (p.rname && combinedName[p.rname] && combinedName[p.rname].length);
+                reason = hasId ? "정보 상이 — 전화/주소/상품 확인" : "아직 송장 없음 — 업체 미발송/송장 미업로드";
+              }
+              unmatched.push({ name: p.dispName, phone: p.dispPhone, addr: p.dispAddr, product: p.nameVal, orderTime: p.orderTime, scheduled: p.scheduled, reason: reason });
             }
           });
         }
@@ -2856,14 +2874,16 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
           format: mc.format,
           matched: matched,
           unmatched: unmatched,
+          skipped: skipped,
           buffer: outBuffer
         });
         totAll += matched + unmatched.length;
         matchedAll += matched;
         unmatchedAll = unmatchedAll.concat(unmatched);
+        skippedAll = skippedAll.concat(skipped);
       });
 
-      renderMergeReport({ total: totAll, matched: matchedAll, unmatched: unmatchedAll, outputs: outputs });
+      renderMergeReport({ total: totAll, matched: matchedAll, unmatched: unmatchedAll, skipped: skippedAll, outputs: outputs });
     } catch (err) {
       mergeErrorBox.textContent = "합치는 중 오류가 발생했습니다: " + err.message;
       mergeErrorBox.classList.add("show");
@@ -2874,16 +2894,37 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   function renderMergeReport(report) {
     document.getElementById("mergeTotal").textContent = report.total;
     document.getElementById("mergeMatched").textContent = report.matched;
-    document.getElementById("mergeUnmatched").textContent = report.unmatched.length;
+    // 미매칭을 3갈래로: ① 실제 누락(송장 추적 필요) ② 발송예정(지정일배송) ③ 상품명 칸 비어 건너뛴 행
+    var realMiss = report.unmatched.filter(function (u) { return !u.scheduled; });
+    var sched = report.unmatched.filter(function (u) { return u.scheduled; });
+    var skipped = report.skipped || [];
+    document.getElementById("mergeUnmatched").textContent = realMiss.length; // 요약 숫자는 '진짜 누락'만
 
     var badge = document.getElementById("mergeUnmatchedBadge");
-    badge.textContent = report.unmatched.length;
+    badge.textContent = realMiss.length;
     var body = document.getElementById("mergeUnmatchedBody");
-    body.innerHTML = report.unmatched.length
-      ? report.unmatched.map(function (u) {
-          return '<div class="aux-item"><span class="aux-name">' + escapeHtml(String(u.name)) + " · " + escapeHtml(String(u.phone)) + '</span><span class="aux-n mono">' + escapeHtml(String(u.product)).slice(0, 18) + '</span></div>';
-        }).join("")
-      : '<div class="aux-item"><span class="aux-name">없음</span></div>';
+    function umRow(u, tag, color) {
+      var meta = [u.phone, u.addr ? String(u.addr).slice(0, 26) : "", u.orderTime ? ("주문 " + String(u.orderTime).replace(/^\d{4}-/, "").slice(0, 11)) : ""].filter(Boolean).join(" · ");
+      return '<div class="aux-item" style="flex-wrap:wrap;align-items:flex-start">' +
+        '<span class="aux-name">' + escapeHtml(String(u.name)) + (tag ? ' <b style="color:' + color + '">' + tag + '</b>' : '') + '</span>' +
+        '<span class="aux-n mono">' + escapeHtml(String(u.product || "")).slice(0, 16) + '</span>' +
+        '<div style="flex-basis:100%;font-size:12px;color:#9a8a68;margin-top:2px">' + escapeHtml(meta) + (u.reason ? ' — <b style="color:' + (color || '#9a8a68') + '">' + escapeHtml(u.reason) + '</b>' : '') + '</div>' +
+        '</div>';
+    }
+    var umHtml = "";
+    if (skipped.length) {
+      umHtml += '<div class="aux-item"><span class="aux-name" style="color:#c0392b">⚠️ 상품명 칸이 비어 건너뛴 행 ' + skipped.length + '건 — 열 인식 확인 필요</span></div>';
+      umHtml += skipped.map(function (s) { return umRow({ name: s.name, phone: s.phone, addr: s.addr, product: "(" + s.row + "행)" }, "건너뜀", "#c0392b"); }).join("");
+    }
+    if (realMiss.length) {
+      umHtml += '<div class="aux-item"><span class="aux-name" style="color:#c0392b">❗ 송장 못 받은 주문 ' + realMiss.length + '건</span></div>';
+      umHtml += realMiss.map(function (u) { return umRow(u, "", "#c0392b"); }).join("");
+    }
+    if (sched.length) {
+      umHtml += '<div class="aux-item"><span class="aux-name" style="color:#2e7d32">⏳ 발송예정(지정일배송) ' + sched.length + '건 — 누락 아님</span></div>';
+      umHtml += sched.map(function (u) { return umRow(u, "예정", "#2e7d32"); }).join("");
+    }
+    body.innerHTML = umHtml || '<div class="aux-item"><span class="aux-name">없음 🎉</span></div>';
 
     // 기준파일별 다운로드 카드 생성
     var container = document.getElementById("mergeOutputs");
@@ -2896,7 +2937,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         '<div class="swatch">📮</div>' +
         '<div class="info">' +
           '<div class="vname">' + escapeHtml(out.baseName) + '</div>' +
-          '<div class="vproduct">' + out.format + ' 형식 · 매칭 ' + out.matched + '건' + (out.unmatched.length ? ' · 미매칭 ' + out.unmatched.length + '건' : '') + '</div>' +
+          '<div class="vproduct">' + out.format + ' 형식 · 매칭 ' + out.matched + '건' + (function () { var rm = out.unmatched.filter(function (u) { return !u.scheduled; }).length; var sc = out.unmatched.length - rm; var sk = (out.skipped || []).length; return (rm ? ' · 미매칭 ' + rm + '건' : '') + (sc ? ' · 발송예정 ' + sc + '건' : '') + (sk ? ' · ⚠️건너뜀 ' + sk + '건' : ''); })() + '</div>' +
         '</div>' +
         '<button class="dl-btn"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>다운로드</button>';
       card.querySelector(".dl-btn").addEventListener("click", function () {
