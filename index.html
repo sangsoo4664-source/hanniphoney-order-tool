@@ -1781,6 +1781,23 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
           dataStart: hr + 1, format: "어드민플러스"
         };
       }
+      // 쿠팡 DeliveryList: 고유 헤더 '묶음배송번호' + 노출상품명(옵션명)/등록상품명. 전화=수취인전화번호(안심번호 0504…)
+      if (idx["묶음배송번호"] != null && (idx["노출상품명(옵션명)"] != null || idx["등록상품명"] != null)) {
+        return {
+          PRODUCT_NAME: (idx["노출상품명(옵션명)"] != null ? idx["노출상품명(옵션명)"] : idx["등록상품명"]),
+          OPTION: (idx["등록옵션명"] != null ? idx["등록옵션명"] : (idx["옵션명"] != null ? idx["옵션명"] : -1)),
+          QTY: (idx["구매수(수량)"] != null ? idx["구매수(수량)"] : (idx["구매수"] != null ? idx["구매수"] : -1)),
+          ADDRESS: (idx["수취인 주소"] != null ? idx["수취인 주소"] : (idx["수취인주소"] != null ? idx["수취인주소"] : -1)),
+          ZIPCODE: (idx["우편번호"] != null ? idx["우편번호"] : -1), ENTRANCE_PW: -1, REQUEST: reqCol(idx),
+          RECEIVER: (idx["수취인이름"] != null ? idx["수취인이름"] : -1),
+          RECEIVER_PHONE: (idx["수취인전화번호"] != null ? idx["수취인전화번호"] : -1),
+          COURIER: (idx["택배사"] != null ? idx["택배사"] : -1), TRACKING: (idx["운송장번호"] != null ? idx["운송장번호"] : -1),
+          STATUS: -1, STATUS_VALUE: "",
+          ORDER_NO: (idx["주문번호"] != null ? idx["주문번호"] : -1),
+          ORDER_TIME: timeCol(idx),
+          dataStart: hr + 1, format: "쿠팡"
+        };
+      }
       // 토스 주문배송관리: 옵션명 + 수령인명 + 송장번호 (헤더 아래 "수정 불가/가능" 안내행 있음)
       if (idx["상품명"] != null && idx["옵션명"] != null && idx["수령인명"] != null && idx["송장번호"] != null) {
         var ds = hr + 1;
