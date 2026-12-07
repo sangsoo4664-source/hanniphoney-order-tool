@@ -2396,6 +2396,13 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     peach: "롯데택배"       // 진과(잔존 시)
   };
 
+  // 쿠팡 업로드용 택배사 표기(쿠팡은 정확한 명칭 요구). CJ는 공백 포함 "CJ 대한통운"이어야 업로드됨.
+  function coupangCourierName(c) {
+    var k = String(c == null ? "" : c).replace(/\s+/g, "");
+    var map = { "CJ대한통운": "CJ 대한통운", "씨제이대한통운": "CJ 대한통운", "대한통운": "CJ 대한통운" };
+    return map[k] || c;
+  }
+
   // 례답(꿀) 상품 판정 — 택배사 롯데 고정용. categoryOf가 놓치는 꿀 종류·선물세트까지 커버.
   // (아카시아/때죽/야생화/피나무꿀, 꿀보자기세트, 천연3·4종세트, 호두정과 등)
   function isRedapHoney(name) {
@@ -2748,6 +2755,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
             cr = String(chosen.courier || "").replace(/\s+/g, "");
             if (!cr) cr = (rowCat && VENDOR_COURIER[rowCat]) || (vendor && VENDOR_COURIER[vendor]) || "";
           }
+          if (mc.format === "쿠팡") cr = coupangCourierName(cr); // 쿠팡은 "CJ 대한통운"(공백 포함) 등 정확한 택배사명이어야 업로드됨
           if (cr) setCell(ws, rr, mc.COURIER, cr, "s");
           if (mc.STATUS != null && mc.STATUS >= 0 && mc.STATUS_VALUE) setCell(ws, rr, mc.STATUS, mc.STATUS_VALUE, "s");
         };
