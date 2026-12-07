@@ -2735,6 +2735,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
           var cr;
           if (rowCat === "honey" || isRedapHoney(nameVal)) {
             cr = VENDOR_COURIER.honey;
+          } else if (String(nameVal).indexOf("절임배추") !== -1) {
+            cr = VENDOR_COURIER.baechu;   // 절임배추는 롯데택배 고정(운송장도 롯데 12자리)
           } else {
             cr = String(chosen.courier || "").replace(/\s+/g, "");
             if (!cr) cr = (rowCat && VENDOR_COURIER[rowCat]) || (vendor && VENDOR_COURIER[vendor]) || "";
