@@ -1021,11 +1021,52 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return [product, option];
   }
 
+  // 주소에서 원본 순서를 유지하며 정규화 글자수(normAddr 기준) targetLen 만큼의 앞부분만 잘라냄
+  function sliceToNormLen(s, targetLen) {
+    var cnt = 0;
+    for (var i = 0; i < s.length; i++) {
+      if (/[0-9a-zA-Z가-힣]/.test(s.charAt(i))) cnt++;
+      if (cnt === targetLen) return s.slice(0, i + 1).trim();
+    }
+    return s.trim();
+  }
+  // 중복 주소 제거 (앞부분이 뒷부분에 확실히 포함될 때만 삭제 — 데이터 손실 방지)
+  function dedupKoreanAddr(s) {
+    var zip = "";
+    var zm = s.match(/^\(?\s*\d{5}\s*\)?\s*/);               // 맨 앞 우편번호(5자리) 보존
+    if (zm) { zip = s.slice(0, zm[0].length).replace(/\s+/g, ""); s = s.slice(zm[0].length).trim(); }
+    var regionRe = /(서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충청|충북|충남|전라|전북|전남|경상|경북|경남|제주)/g;
+    // (a) 중간에 시/도 지역명이 또 나오고, 그 앞부분(before)이 뒷부분(after)에 통째로 포함되면 앞부분은 중복 → 삭제
+    var mt;
+    regionRe.lastIndex = 0;
+    while ((mt = regionRe.exec(s)) !== null) {
+      if (mt.index === 0) continue;                           // 맨 앞 지역명은 정상
+      var before = s.slice(0, mt.index).trim();
+      var after = s.slice(mt.index).trim();
+      var nb = normAddr(before), na = normAddr(after);
+      if (nb.length >= 6 && na.indexOf(nb) !== -1) { s = after; break; } // 앞=뒤 중복 확정 시에만 컷
+    }
+    // (b) 정규화 기준 정확히 앞/뒤 절반이 동일한 완전중복이면 앞 절반만
+    var compact = normAddr(s), L = compact.length;
+    if (L >= 10 && L % 2 === 0 && compact.slice(0, L / 2) === compact.slice(L / 2)) {
+      s = sliceToNormLen(s, L / 2);
+    }
+    return (zip ? zip + " " : "") + s;
+  }
+  // 받는분 주소 정리: ① ~ / . , · 등 특수 구분기호 → 공백(번지 하이픈 - 은 보존) ② 중복주소 제거 ③ 공백 정리
+  function cleanAddress(a) {
+    var s = String(a == null ? "" : a);
+    if (!s.trim()) return "";
+    s = s.replace(/[~∼〜/／·ㆍ．.,，､、|\\]/g, " ");            // 특수기호 → 공백
+    s = s.replace(/\s+/g, " ").trim();
+    s = dedupKoreanAddr(s);
+    return s.replace(/\s+/g, " ").trim();
+  }
   function joinDetailAddr(a) {
-    a = String(a == null ? "" : a).replace(/\s+/g, " ").trim();
-    a = a.replace(/(\d+동)\s+(\d+호)/g, "$1$2");
-    a = a.replace(/\s+(\d+호)(\s|$)/g, "$1$2").trim();
-    return a;
+    a = cleanAddress(a);
+    a = a.replace(/(\d+동)\s+(\d+호)/g, "$1$2");   // 동+호만 붙임 (번지 '45 23 102호'를 '23102호'로 뭉개지 않도록)
+    a = a.replace(/(\d+층)\s+(\d+호)/g, "$1$2");   // 층+호 붙임
+    return a.trim();
   }
 
   function fillCarrot(rows) {
@@ -1310,7 +1351,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       setCell(ws, r, 6, row.receiver);
       setCell(ws, r, 7, row.receiverPhone, "s");
       setCell(ws, r, 8, row.zipcode, "s");
-      setCell(ws, r, 9, row.address);
+      setCell(ws, r, 9, joinDetailAddr(row.address));
       setCell(ws, r, 11, memo(row.entrancePw, row.request));
       r++;
     });
@@ -1368,7 +1409,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       setCell(ws, r, 10, row.receiver);
       setCell(ws, r, 11, row.receiverPhone, "s");
       setCell(ws, r, 12, row.zipcode, "s");
-      setCell(ws, r, 13, row.address);
+      setCell(ws, r, 13, joinDetailAddr(row.address));
       setCell(ws, r, 14, memo(row.entrancePw, row.request));
       r++;
       seq++;
@@ -1468,7 +1509,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       setCell(ws, r, 7, row.receiver);
       setCell(ws, r, 8, row.receiverPhone, "s");
       setCell(ws, r, 11, row.zipcode, "s");
-      setCell(ws, r, 12, row.address);
+      setCell(ws, r, 12, joinDetailAddr(row.address));
       setCell(ws, r, 13, memo(row.entrancePw, row.request));
       setCell(ws, r, 14, "수미감자");
       setCell(ws, r, 15, cleanOption(row.option));
@@ -1516,7 +1557,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       setCell(ws, r, 5, row.receiver);
       setCell(ws, r, 6, row.receiverPhone, "s");
       setCell(ws, r, 7, row.zipcode, "s");
-      setCell(ws, r, 8, row.address);
+      setCell(ws, r, 8, joinDetailAddr(row.address));
       setCell(ws, r, 9, memo(row.entrancePw, row.request));
       r++;
     });
@@ -1630,7 +1671,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       var hf = buildHoneyFields(row.name, row.option);
       setCell(ws, r, 5, row.receiver);
       setCell(ws, r, 6, row.receiverPhone, "s");
-      setCell(ws, r, 8, row.address);
+      setCell(ws, r, 8, joinDetailAddr(row.address));
       setCell(ws, r, 10, hf.product);
       if (hf.option) setCell(ws, r, 11, hf.option);
       setCell(ws, r, 12, row.qty, "n");
