@@ -1491,6 +1491,12 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         oname = buildManipamKohlrabiName(row.option, row.platform === "쿠팡");   // 마니팜 콜라비 — 쿠팡은 전량 특품, 올웨이즈는 로얄과만 특품
       else if (row.name.indexOf("노지") !== -1 && row.name.indexOf("감귤") !== -1)
         oname = "[T51] ★BEST★ GAP 노지감귤(조생) " + cleanOption(row.option);    // 마니팜 노지감귤 (2026-11-18~) — 코드로 매칭
+      else if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1) {
+        // 쿠팡 감귤 → 마니팜 (2026-12-10~): 가정용=🔥핫딜🔥 가정용, 선물용·중대과=[S23] 조생 스테비아농법
+        var gg = String(row.name) + " " + String(row.option);
+        if (gg.indexOf("가정용") !== -1) oname = "🔥핫딜🔥 가정용 타이벡감귤 " + cleanOption(row.option);
+        else oname = "[S23] 조생 스테비아농법 타이벡감귤 " + cleanOption(row.option);
+      }
       else if (row.name.indexOf("타이벡") !== -1 || row.name.indexOf("감귤") !== -1)
         oname = "[S23] 조생 타이벡감귤 " + cleanOption(row.option);   // 마니팜 타이벡감귤 (2026-11-18~) — 코드로 매칭
       else if (row.name.indexOf("황금향") !== -1)
@@ -1951,6 +1957,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
 
     orders.forEach(function (row) {
       var cat = classify(row.name, row.option);
+      // 쿠팡 감귤 → 마니팜(onion) 강제 (쿠팡 노출상품명이 '감귤'이면 기본 몬딱 대신 마니팜 타이벡감귤로, 2026-12-10~)
+      if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1 && row.name.indexOf("청귤") === -1 && row.name.indexOf("풋귤") === -1) cat = "onion";
       if (!cat) {
         unmatched[row.name] = (unmatched[row.name] || 0) + 1;
         return;
