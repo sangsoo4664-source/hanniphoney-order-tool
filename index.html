@@ -842,9 +842,9 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     gasan: { name: "가산프레시", product: "홍가리비·통영 생굴·통영 석화·브로콜리", swatch: "#4a90d9", emoji: "🦪", file: "가산프레시_발주.xlsx" },
     goodsf: { name: "좋은씨푸드", product: "과메기(손질진공 단품 5·10미)", swatch: "#2e8b8b", emoji: "🐟", file: "좋은씨푸드_발주.xlsx" },
     dangol: { name: "단골대표님", product: "과메기(야채세트 5·10입)", swatch: "#7a5bb0", emoji: "🐟", file: "단골대표님_과메기_발주.xlsx" },
-    pumpkin: { name: "몬딱제주", product: "미니밤호박·청귤·감귤(노지 제외)·타이벡감귤(소과·로얄과)·골드키위·빨간사과·햇배선물세트·제주 콜라비(특품)·구좌당근", swatch: "#8a7b2f", emoji: "🎃", file: "몬딱제주_미니밤호박_발주.xlsx" },
+    pumpkin: { name: "몬딱제주", product: "미니밤호박·청귤·감귤·노지감귤·타이벡감귤(소과·로얄과)·골드키위·빨간사과·햇배선물세트·제주 콜라비(특품)·구좌당근", swatch: "#8a7b2f", emoji: "🎃", file: "몬딱제주_미니밤호박_발주.xlsx" },
     potato: { name: "캄므유통", product: "수미감자", swatch: "#b08a3a", emoji: "🥔", file: "캄므유통_감자_발주.xlsx" },
-    onion: { name: "마니팜", product: "조생 타이벡감귤·노지감귤·제주 황금향·히카마(멕시코감자)·과메기(15·20미)·제주무", swatch: "#c8b45a", emoji: "🧅", file: "마니팜_타이벡감귤_발주.xlsx" },
+    onion: { name: "마니팜", product: "조생 타이벡감귤(중대과)·제주 황금향·히카마(멕시코감자)·과메기(15·20미)·제주무", swatch: "#c8b45a", emoji: "🧅", file: "마니팜_타이벡감귤_발주.xlsx" },
     tteok: { name: "신대장떡볶이", product: "떡볶이 밀키트", swatch: "#c0392b", emoji: "🌶️", file: "신대장_떡볶이_발주.xlsx" },
     honey: { name: "례답", product: "천연 벌꿀스틱", swatch: "#caa33a", emoji: "🍯", file: "례답_벌꿀스틱_발주.xlsx" }
   };
@@ -944,13 +944,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     if (name.indexOf("밤호박") !== -1) return "pumpkin";
     if (name.indexOf("청귤") !== -1 || name.indexOf("풋귤") !== -1) return "pumpkin";
     if (name.indexOf("키위") !== -1) return "pumpkin"; // 골드키위 → 몬딱제주
-    if (name.indexOf("노지") !== -1 && name.indexOf("감귤") !== -1) {
-      // 노지감귤 → 마니팜(조생 GAP 서귀포감귤). 단 2kg만 몬딱제주(마니팜에 2kg 옵션 없음).
-      // 중대과 10kg 포함 그 외 중량은 모두 마니팜.
-      var njt = name + " " + String(opt || "");
-      if (extractWeightKg(njt) === 2) return "pumpkin";
-      return "onion";
-    }
+    if (name.indexOf("노지") !== -1 && name.indexOf("감귤") !== -1) return "pumpkin"; // 노지감귤 → 몬딱제주 전량 (2026-12-12~, 이전엔 2kg만 몬딱·나머지 마니팜)
     if (name.indexOf("감귤") !== -1) return "pumpkin";
     if (name.indexOf("샤인") !== -1) return "carrot"; // 샤인머스캣 → 캄므유통
     if (name.indexOf("부사") !== -1) return "carrot"; // 부사 사과 → 캄므 (부사실속형, 사과 체크보다 먼저, 2026-12-09~)
@@ -1294,22 +1288,13 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     return "햇 배 선물세트 " + (w != null ? w : "") + "kg " + size + (count ? " (" + count + ")" : "") + bojagi;
   }
 
-  // 제주 노지감귤: 옵션(3kg, 1박스, 로얄과) → 몬딱 상품명 "노지감귤 / {크기 등급} / {중량}kg"
-  // 등급 표기는 몬딱 목록 기준(중량별로 다름). 로얄과=2S~S, 소과=3S~2S (올웨이즈 옵션 기준)
-  var NOJI_GAMGYUL = {
-    "로얄과": { 1: "로얄과 S-M", 2: "로얄과 2S-S", 3: "로얄과 2S-S", 5: "로얄과 2S-S", 10: "로얄과" },
-    "소과": { 2: "소과 3S-2S", 3: "소과 3S-2S", 5: "소과 3S-2S", 10: "소과 3S-2S" }
-  };
+  // 제주 노지감귤 → 몬딱 상품명 "가정용 / 고당도 12브릭스 / 감귤 {소과|로얄과} {중량}kg" (전량 몬딱, 2026-12-12~)
+  // 몬딱 등록은 로얄과·소과 2등급(각 2/3/5/10kg). 소과 외(중대과·중과·혼합·미표기)는 로얄과로 매칭.
   function buildNojiGamgyulName(optionText) {
     var t = String(optionText || "");
-    var size = t.indexOf("중대과") !== -1 ? "중대과"
-             : t.indexOf("중과") !== -1 ? "중과"
-             : t.indexOf("로얄과") !== -1 ? "로얄과"
-             : t.indexOf("소과") !== -1 ? "소과"
-             : t.indexOf("혼합") !== -1 ? "못난이 혼합과" : "";
+    var grade = t.indexOf("소과") !== -1 ? "소과" : "로얄과";
     var w = extractWeightKg(t);
-    var label = (NOJI_GAMGYUL[size] && NOJI_GAMGYUL[size][w]) || size;
-    return "노지감귤 / " + label + " / " + (w != null ? w : "") + "kg";
+    return "가정용 / 고당도 12브릭스 / 감귤 " + grade + (w != null ? " " + w + "kg" : " " + cleanOption(optionText));
   }
 
   // 제주 콜라비 → 마니팜 상품명 "[P08] 아삭달큰 제주 콜라비 {중량}kg[ 특품]" (실속형→기본, 로얄과→특품, 2026-11-24~)
@@ -1549,9 +1534,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     var r = 1;
     rows.forEach(function (row) {
       var oname;
-      if (row.name.indexOf("노지") !== -1 && row.name.indexOf("감귤") !== -1)   // (콜라비·구좌당근은 몬딱 → fillPumpkin)
-        oname = "[T51] ★BEST★ GAP 노지감귤(조생) " + cleanOption(row.option);    // 마니팜 노지감귤 (2026-11-18~) — 코드로 매칭
-      else if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1) {
+      // 노지감귤은 전량 몬딱(fillPumpkin)으로 이동 (2026-12-12~), 콜라비·구좌당근도 몬딱
+      if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1) {
         // 쿠팡 감귤 → 마니팜 (2026-12-10~): 가정용=🔥핫딜🔥 가정용, 선물용·중대과=[S23] 조생 스테비아농법
         var gg = String(row.name) + " " + String(row.option);
         if (gg.indexOf("가정용") !== -1) oname = "🔥핫딜🔥 가정용 타이벡감귤 " + cleanOption(row.option);
@@ -2018,7 +2002,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     orders.forEach(function (row) {
       var cat = classify(row.name, row.option);
       // 쿠팡 감귤 → 마니팜(onion) 강제 (쿠팡 노출상품명이 '감귤'이면 기본 몬딱 대신 마니팜 타이벡감귤로, 2026-12-10~)
-      if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1 && row.name.indexOf("청귤") === -1 && row.name.indexOf("풋귤") === -1) cat = "onion";
+      if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1 && row.name.indexOf("청귤") === -1 && row.name.indexOf("풋귤") === -1 && row.name.indexOf("노지") === -1) cat = "onion"; // 노지감귤은 쿠팡도 몬딱제주 (2026-12-12~)
       if (!cat) {
         unmatched[row.name] = (unmatched[row.name] || 0) + 1;
         return;
