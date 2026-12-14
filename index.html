@@ -842,9 +842,9 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     gasan: { name: "가산프레시", product: "홍가리비·통영 생굴·통영 석화·브로콜리", swatch: "#4a90d9", emoji: "🦪", file: "가산프레시_발주.xlsx" },
     goodsf: { name: "좋은씨푸드", product: "과메기(손질진공 단품 5·10미)", swatch: "#2e8b8b", emoji: "🐟", file: "좋은씨푸드_발주.xlsx" },
     dangol: { name: "단골대표님", product: "과메기(야채세트 5·10입)", swatch: "#7a5bb0", emoji: "🐟", file: "단골대표님_과메기_발주.xlsx" },
-    pumpkin: { name: "몬딱제주", product: "미니밤호박·청귤·감귤·노지감귤·골드키위·빨간사과·햇배선물세트·제주 콜라비(특품)·구좌당근", swatch: "#8a7b2f", emoji: "🎃", file: "몬딱제주_미니밤호박_발주.xlsx" },
+    pumpkin: { name: "몬딱제주", product: "미니밤호박·청귤·감귤·노지감귤·쿠팡타이벡감귤·골드키위·빨간사과·햇배선물세트·제주 콜라비(특품)·구좌당근", swatch: "#8a7b2f", emoji: "🎃", file: "몬딱제주_미니밤호박_발주.xlsx" },
     potato: { name: "캄므유통", product: "수미감자", swatch: "#b08a3a", emoji: "🥔", file: "캄므유통_감자_발주.xlsx" },
-    onion: { name: "마니팜", product: "조생 타이벡감귤·제주 황금향·히카마(멕시코감자)·과메기(15·20미)·제주무", swatch: "#c8b45a", emoji: "🧅", file: "마니팜_타이벡감귤_발주.xlsx" },
+    onion: { name: "마니팜", product: "조생 타이벡감귤(일반/비쿠팡)·제주 황금향·히카마(멕시코감자)·과메기(15·20미)·제주무", swatch: "#c8b45a", emoji: "🧅", file: "마니팜_타이벡감귤_발주.xlsx" },
     tteok: { name: "신대장떡볶이", product: "떡볶이 밀키트", swatch: "#c0392b", emoji: "🌶️", file: "신대장_떡볶이_발주.xlsx" },
     honey: { name: "례답", product: "천연 벌꿀스틱", swatch: "#caa33a", emoji: "🍯", file: "례답_벌꿀스틱_발주.xlsx" }
   };
@@ -1340,7 +1340,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       if (row.name.indexOf("청귤") !== -1 || row.name.indexOf("풋귤") !== -1) name = buildChunggyulName(row.option);
       else if (row.name.indexOf("키위") !== -1) name = buildGoldkiwiName(row.option);
       else if (row.name.indexOf("노지") !== -1 && row.name.indexOf("감귤") !== -1) name = buildNojiGamgyulName(row.option);
-      // 타이벡 감귤 몬딱 분기는 2026-12-13 임시 보류(전량 마니팜). 재분리 시 아래 복원:
+      else if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1) name = buildTaebaekMondakName(row.option, row.name); // 쿠팡 타이벡 감귤 → 몬딱 (2026-12-14~). 일반 타이벡 몬딱 재분리는 보류중
+      // 일반(비쿠팡) 타이벡 몬딱 분기는 2026-12-13 보류(전량 마니팜). 재분리 시 아래 복원:
       // else if (row.name.indexOf("타이벡") !== -1) name = buildTaebaekMondakName(row.option, row.name);
       else if (row.name.indexOf("감귤") !== -1) name = buildGamgyulName(row.option);
       else if (row.name.indexOf("샤인머스캣") !== -1 || row.name.indexOf("샤인") !== -1) name = buildShineName(row.option);
@@ -1998,8 +1999,8 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
 
     orders.forEach(function (row) {
       var cat = classify(row.name, row.option);
-      // 쿠팡 감귤 → 마니팜(onion) 강제 (쿠팡 노출상품명이 '감귤'이면 기본 몬딱 대신 마니팜 타이벡감귤로, 2026-12-10~)
-      if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1 && row.name.indexOf("청귤") === -1 && row.name.indexOf("풋귤") === -1 && row.name.indexOf("노지") === -1) cat = "onion"; // 노지감귤은 쿠팡도 몬딱제주 (2026-12-12~)
+      // 쿠팡 감귤(=타이벡) → 몬딱제주(pumpkin) 강제 (2026-12-14~, 이전엔 마니팜. 쿠팡 노출상품명 '감귤'은 전부 타이벡). 청귤·풋귤·노지는 제외(각자 기존 경로)
+      if (row.platform === "쿠팡" && row.name.indexOf("감귤") !== -1 && row.name.indexOf("청귤") === -1 && row.name.indexOf("풋귤") === -1 && row.name.indexOf("노지") === -1) cat = "pumpkin";
       if (!cat) {
         unmatched[row.name] = (unmatched[row.name] || 0) + 1;
         return;
