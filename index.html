@@ -2275,6 +2275,130 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
   });
 
   // 여러 파일을 모두 읽어 합쳐서 한 번에 처리 (올웨이즈 + TOGLE 함께/따로 모두 OK)
+  // ===== 암호(agile ECMA-376) 걸린 엑셀 자동 해제 (토스 주문파일 등, 2026-12-21~) =====
+  // Web Crypto만 사용. 토스는 2026-12-16부터 암호화된 주문서를 내려줌.
+  var _subtle = (typeof self !== "undefined" && self.crypto && self.crypto.subtle) ? self.crypto.subtle : null;
+  var _promptNeeded = false;
+  function _sha512(parts) {
+    var n = 0; parts.forEach(function (p) { n += p.length; });
+    var b = new Uint8Array(n), o = 0; parts.forEach(function (p) { b.set(p, o); o += p.length; });
+    return _subtle.digest("SHA-512", b).then(function (d) { return new Uint8Array(d); });
+  }
+  function _b64ToBytes(s) { var bin = atob(s), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+  function _aesCbcNoPadDec(keyBytes, iv, data) {
+    if (data.length === 0) return Promise.resolve(new Uint8Array(0));
+    return _subtle.importKey("raw", keyBytes, { name: "AES-CBC" }, false, ["decrypt", "encrypt"]).then(function (key) {
+      var lastC = data.slice(data.length - 16), x = new Uint8Array(16);
+      for (var i = 0; i < 16; i++) x[i] = 16 ^ lastC[i];
+      return _subtle.encrypt({ name: "AES-CBC", iv: new Uint8Array(16) }, key, x).then(function (encX) {
+        var cExtra = new Uint8Array(encX).slice(0, 16);
+        var full = new Uint8Array(data.length + 16); full.set(data, 0); full.set(cExtra, data.length);
+        return _subtle.decrypt({ name: "AES-CBC", iv: iv }, key, full).then(function (dec) { return new Uint8Array(dec); });
+      });
+    });
+  }
+  function _xmlElem(xml, tag) { var m = xml.match(new RegExp("<(?:\\w+:)?" + tag + "\\b[^>]*?/?>")); return m ? m[0] : ""; }
+  function _xmlAttr(el, name) { var m = el.match(new RegExp("\\b" + name + '="([^"]*)"')); return m ? m[1] : null; }
+  function _utf16le(s) { var u = new Uint8Array(s.length * 2); for (var i = 0; i < s.length; i++) { var c = s.charCodeAt(i); u[2*i] = c & 255; u[2*i+1] = c >> 8; } return u; }
+  function _u32le(n) { return new Uint8Array([n & 255, (n>>8)&255, (n>>16)&255, (n>>24)&255]); }
+
+  // 반환: 복호화된 바이트(Uint8Array). 비밀번호 틀리면 오류.
+  function decryptAgileXlsx(fileBytes, password) {
+    var cfb = XLSX.CFB.read(fileBytes, { type: "buffer" });
+    function grab(n) { var e = XLSX.CFB.find(cfb, n); return e ? new Uint8Array(e.content) : null; }
+    var ei = grab("EncryptionInfo") || grab("/EncryptionInfo");
+    var ep = grab("EncryptedPackage") || grab("/EncryptedPackage");
+    if (!ei || !ep) return Promise.reject(new Error("암호화 구조를 찾을 수 없습니다."));
+    var ver = (ei[0] | (ei[1] << 8)) + "." + (ei[2] | (ei[3] << 8));
+    if (ver !== "4.4") return Promise.reject(new Error("지원하지 않는 암호화 방식입니다(agile 전용). version=" + ver));
+    var xml = new TextDecoder().decode(ei.subarray(8));
+    var kd = _xmlElem(xml, "keyData");
+    var keyDataSalt = _b64ToBytes(_xmlAttr(kd, "saltValue"));
+    var kdBlockSize = parseInt(_xmlAttr(kd, "blockSize"), 10);
+    var ek = _xmlElem(xml, "encryptedKey");
+    var spinCount = parseInt(_xmlAttr(ek, "spinCount"), 10);
+    var pwSalt = _b64ToBytes(_xmlAttr(ek, "saltValue"));
+    var keyBits = parseInt(_xmlAttr(ek, "keyBits"), 10);
+    var blockSize = parseInt(_xmlAttr(ek, "blockSize"), 10);
+    var encKeyValue = _b64ToBytes(_xmlAttr(ek, "encryptedKeyValue"));
+    var BLK = new Uint8Array([0x14,0x6e,0x0b,0xe7,0xab,0xac,0xd0,0xd6]);
+    var secretKey;
+    return _sha512([pwSalt, _utf16le(password)]).then(function (H0) {
+      var H = H0, i = 0;
+      function spin() {
+        if (i >= spinCount) return Promise.resolve(H);
+        return _sha512([_u32le(i), H]).then(function (h) { H = h; i++; return spin(); });
+      }
+      return spin();
+    }).then(function (H) {
+      return _sha512([H, BLK]);
+    }).then(function (kFull) {
+      var keyK = kFull.slice(0, keyBits / 8);
+      return _aesCbcNoPadDec(keyK, pwSalt.slice(0, blockSize), encKeyValue);
+    }).then(function (sk) {
+      secretKey = sk.slice(0, keyBits / 8);
+      var total = Number(new DataView(ep.buffer, ep.byteOffset, 8).getBigUint64(0, true));
+      var enc = ep.subarray(8), SEG = 4096, out = new Uint8Array(enc.length), off = 0, idx = 0;
+      function seg() {
+        if (off >= enc.length) {
+          var result = out.subarray(0, total);
+          if (!(result[0] === 0x50 && result[1] === 0x4b)) return Promise.reject(new Error("비밀번호가 올바르지 않습니다."));
+          return Promise.resolve(new Uint8Array(result));
+        }
+        var chunk = enc.subarray(off, off + SEG), curOff = off, curIdx = idx;
+        return _sha512([keyDataSalt, _u32le(curIdx)]).then(function (iv) {
+          return _aesCbcNoPadDec(secretKey, iv.slice(0, kdBlockSize), chunk);
+        }).then(function (dec) { out.set(dec, curOff); off += SEG; idx++; return seg(); });
+      }
+      return seg();
+    });
+  }
+
+  function _isCfbEncrypted(buf) {
+    try { var u = new Uint8Array(buf, 0, 4); return u[0]===0xD0 && u[1]===0xCF && u[2]===0x11 && u[3]===0xE0; }
+    catch (e) { return false; }
+  }
+  function _getTossPw() {
+    var p = null;
+    if (!_promptNeeded) { try { p = localStorage.getItem("tossPw"); } catch (e) {} }
+    if (p) return p;
+    p = window.prompt("암호가 걸린 주문 파일입니다(토스).\n파일 비밀번호를 입력하세요. (이 기기에 저장되어 다음부터 자동 적용됩니다)");
+    _promptNeeded = false;
+    return (p && p.length) ? p : null;
+  }
+  function _saveTossPw(p) { try { localStorage.setItem("tossPw", p); } catch (e) {} }
+  function _forgetTossPw() { try { localStorage.removeItem("tossPw"); } catch (e) {} _promptNeeded = true; }
+
+  function _decryptOne(bytes, nm) {
+    var tries = 0;
+    function attempt() {
+      var pw = _getTossPw();
+      if (pw == null) return Promise.reject(new Error("‘" + nm + "’는 암호가 걸린 파일입니다. 비밀번호를 입력해야 처리할 수 있어요."));
+      return decryptAgileXlsx(bytes, pw).then(function (dec) { _saveTossPw(pw); return dec; }, function (err) {
+        if (/version=/.test(err.message) || /암호화 구조/.test(err.message)) return Promise.reject(err);
+        _forgetTossPw(); tries++;
+        if (tries >= 3) return Promise.reject(new Error("‘" + nm + "’ 비밀번호가 올바르지 않습니다. 새로고침 후 다시 시도해 주세요."));
+        return attempt();
+      });
+    }
+    return attempt();
+  }
+  // 암호 걸린 버퍼가 있으면 복호화해서 교체, 없으면 그대로. 순차 처리로 비밀번호 1회만 묻게 함.
+  function decryptBuffersIfNeeded(bufs, fileObjs) {
+    var anyEnc = bufs.some(function (b) { return b && _isCfbEncrypted(b); });
+    if (!anyEnc) return Promise.resolve(bufs);
+    if (!_subtle) return Promise.reject(new Error("이 브라우저에서는 암호 해제를 지원하지 않습니다. https 주소(인터넷 주소)로 열어 주세요."));
+    var out = bufs.slice(), i = 0;
+    function next() {
+      if (i >= bufs.length) return Promise.resolve(out);
+      var b = bufs[i];
+      if (!b || !_isCfbEncrypted(b)) { i++; return next(); }
+      var nm = (fileObjs[i] && fileObjs[i].name) || "주문 파일";
+      return _decryptOne(new Uint8Array(b), nm).then(function (dec) { out[i] = dec; i++; return next(); });
+    }
+    return next();
+  }
+
   function handleFiles(fileList) {
     var files = Array.prototype.slice.call(fileList).filter(function (f) {
       return f && /\.xlsx$/i.test(f.name);
@@ -2314,18 +2438,26 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     });
 
     function finishProcess() {
-      setTimeout(function () {
-        try {
-          var report = processBuffers(buffers);
-          renderReport(report);
-          statusLine.style.display = "none";
-        } catch (err) {
-          statusLine.style.display = "none";
-          errorBox.textContent = "처리 중 오류가 발생했습니다: " + err.message +
-            " — \"주문 내역\"(올웨이즈) 또는 \"출고내역서\"(TOGLE) 시트의 컬럼 구성이 바뀌지 않았는지 확인해 주세요.";
-          errorBox.classList.add("show");
-        }
-      }, 30);
+      if (buffers.some(function (b) { return b && _isCfbEncrypted(b); })) statusText.textContent = "암호 걸린 파일 해제 중…";
+      decryptBuffersIfNeeded(buffers, files).then(function (dbufs) {
+        statusText.textContent = "주문 내역을 분석하는 중…";
+        setTimeout(function () {
+          try {
+            var report = processBuffers(dbufs);
+            renderReport(report);
+            statusLine.style.display = "none";
+          } catch (err) {
+            statusLine.style.display = "none";
+            errorBox.textContent = "처리 중 오류가 발생했습니다: " + err.message +
+              " — \"주문 내역\"(올웨이즈) 또는 \"출고내역서\"(TOGLE) 시트의 컬럼 구성이 바뀌지 않았는지 확인해 주세요.";
+            errorBox.classList.add("show");
+          }
+        }, 30);
+      }).catch(function (err) {
+        statusLine.style.display = "none";
+        errorBox.textContent = err.message;
+        errorBox.classList.add("show");
+      });
     }
   }
 
