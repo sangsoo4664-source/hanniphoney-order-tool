@@ -2359,30 +2359,46 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
     try { var u = new Uint8Array(buf, 0, 4); return u[0]===0xD0 && u[1]===0xCF && u[2]===0x11 && u[3]===0xE0; }
     catch (e) { return false; }
   }
-  function _getTossPw() {
-    var p = null;
-    if (!_promptNeeded) { try { p = localStorage.getItem("tossPw"); } catch (e) {} }
-    if (p) return p;
-    p = window.prompt("암호가 걸린 주문 파일입니다(토스).\n파일 비밀번호를 입력하세요. (이 기기에 저장되어 다음부터 자동 적용됩니다)");
-    _promptNeeded = false;
-    return (p && p.length) ? p : null;
+  // 비밀번호를 여러 개 기억: 파일마다 저장된 비번들을 순서대로 자동 시도하고, 다 안 맞으면 그때만 입력창.
+  // (서로 다른 암호를 가진 토스 파일을 섞어 올려도, 각 암호를 한 번씩만 입력하면 그 뒤로 자동 적용됨)
+  function _loadPwList() {
+    try { var raw = localStorage.getItem("tossPwList"); if (raw) { var a = JSON.parse(raw); if (Array.isArray(a)) return a.filter(function (x) { return x && x.length; }); } } catch (e) {}
+    try { var one = localStorage.getItem("tossPw"); if (one) return [one]; } catch (e) {}  // 구버전 단일 키 자동 이전
+    return [];
   }
-  function _saveTossPw(p) { try { localStorage.setItem("tossPw", p); } catch (e) {} }
-  function _forgetTossPw() { try { localStorage.removeItem("tossPw"); } catch (e) {} _promptNeeded = true; }
+  function _rememberPw(pw) {
+    if (!pw) return;
+    var list = _loadPwList().filter(function (x) { return x !== pw; });
+    list.unshift(pw);  // 최근 성공한 걸 맨 앞으로
+    try { localStorage.setItem("tossPwList", JSON.stringify(list.slice(0, 8))); } catch (e) {}
+  }
+  function _isStructErr(msg) { return /version=/.test(String(msg)) || /암호화 구조/.test(String(msg)); }
 
   function _decryptOne(bytes, nm) {
-    var tries = 0;
-    function attempt() {
-      var pw = _getTossPw();
-      if (pw == null) return Promise.reject(new Error("‘" + nm + "’는 암호가 걸린 파일입니다. 비밀번호를 입력해야 처리할 수 있어요."));
-      return decryptAgileXlsx(bytes, pw).then(function (dec) { _saveTossPw(pw); return dec; }, function (err) {
-        if (/version=/.test(err.message) || /암호화 구조/.test(err.message)) return Promise.reject(err);
-        _forgetTossPw(); tries++;
-        if (tries >= 3) return Promise.reject(new Error("‘" + nm + "’ 비밀번호가 올바르지 않습니다. 새로고침 후 다시 시도해 주세요."));
-        return attempt();
-      });
+    var known = _loadPwList();
+    function tryKnown(ix) {
+      if (ix >= known.length) return Promise.reject(new Error("__NEED_PROMPT__"));
+      return decryptAgileXlsx(bytes, known[ix]).then(
+        function (dec) { _rememberPw(known[ix]); return dec; },
+        function (err) { return _isStructErr(err.message) ? Promise.reject(err) : tryKnown(ix + 1); }
+      );
     }
-    return attempt();
+    function promptLoop(tries) {
+      var pw = window.prompt("암호가 걸린 파일입니다: " + nm + "\n파일 비밀번호를 입력하세요. (이 기기에 저장되어 다음부터 자동 적용됩니다)");
+      if (pw == null || !pw.length) return Promise.reject(new Error("‘" + nm + "’는 암호가 걸린 파일입니다. 비밀번호를 입력해야 처리할 수 있어요."));
+      return decryptAgileXlsx(bytes, pw).then(
+        function (dec) { _rememberPw(pw); return dec; },
+        function (err) {
+          if (_isStructErr(err.message)) return Promise.reject(err);
+          if (tries + 1 >= 3) return Promise.reject(new Error("‘" + nm + "’ 비밀번호가 올바르지 않습니다. 새로고침 후 다시 시도해 주세요."));
+          return promptLoop(tries + 1);
+        }
+      );
+    }
+    return tryKnown(0).catch(function (e) {
+      if (e && e.message === "__NEED_PROMPT__") return promptLoop(0);
+      return Promise.reject(e);
+    });
   }
   // 암호 걸린 버퍼가 있으면 복호화해서 교체, 없으면 그대로. 순차 처리로 비밀번호 1회만 묻게 함.
   function decryptBuffersIfNeeded(bufs, fileObjs) {
@@ -2835,12 +2851,23 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         loaded[idx] = { file: file, buffer: reader.result };
         done++;
         if (done === files.length && !errored) {
-          baseStates = loaded;
+          var _rawBufs = loaded.map(function (l) { return l.buffer; });
+          var _fobjs = loaded.map(function (l) { return l.file; });
           baseFname.textContent = files.length === 1 ? files[0].name : (files[0].name + " 외 " + (files.length - 1) + "개");
           var totalSize = files.reduce(function (s, f) { return s + f.size; }, 0);
-          baseFmeta.textContent = humanSize(totalSize) + " · " + files.length + "개 파일";
+          var _enc = _rawBufs.some(function (b) { return b && _isCfbEncrypted(b); });
+          baseFmeta.textContent = _enc ? "암호 걸린 파일 해제 중…" : (humanSize(totalSize) + " · " + files.length + "개 파일");
           baseFilebar.classList.add("show");
-          runMergeIfReady();
+          decryptBuffersIfNeeded(_rawBufs, _fobjs).then(function (dbufs) {
+            loaded.forEach(function (l, ix) { l.buffer = dbufs[ix]; });
+            baseStates = loaded;
+            baseFmeta.textContent = humanSize(totalSize) + " · " + files.length + "개 파일";
+            runMergeIfReady();
+          }, function (err) {
+            mergeErrorBox.textContent = err.message || "암호 해제에 실패했습니다.";
+            mergeErrorBox.classList.add("show");
+            baseFmeta.textContent = humanSize(totalSize) + " · " + files.length + "개 파일";
+          });
         }
       };
       reader.onerror = function () {
@@ -2873,21 +2900,32 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
       renderInvoiceList();
       var reader = new FileReader();
       reader.onload = function () {
-        try {
-          var wb = XLSX.read(reader.result, { type: "array", sheetStubs: true });
-          var res = extractTrackingMap(wb);
-          entry.phoneMap = res.phoneMap;
-          entry.nameMap = res.nameMap;
-          entry.orderMap = res.orderMap;
-          entry.rowsFound = res.rowsFound;
-          entry.ok = res.ok;
-        } catch (e) {
-          entry.ok = false;
-          entry.errorMsg = e.message;
+        var _proceed = function (ab) {
+          try {
+            var wb = XLSX.read(ab, { type: "array", sheetStubs: true });
+            var res = extractTrackingMap(wb);
+            entry.phoneMap = res.phoneMap;
+            entry.nameMap = res.nameMap;
+            entry.orderMap = res.orderMap;
+            entry.rowsFound = res.rowsFound;
+            entry.ok = res.ok;
+          } catch (e) {
+            entry.ok = false;
+            entry.errorMsg = e.message;
+          }
+          entry.loading = false;
+          renderInvoiceList();
+          runMergeIfReady();
+        };
+        if (_isCfbEncrypted(reader.result)) {
+          if (!_subtle) { entry.ok = false; entry.errorMsg = "암호 해제 미지원(https 주소로 열어주세요)"; entry.loading = false; renderInvoiceList(); return; }
+          entry.errorMsg = ""; renderInvoiceList();
+          _decryptOne(new Uint8Array(reader.result), file.name).then(_proceed, function (err) {
+            entry.ok = false; entry.errorMsg = err.message; entry.loading = false; renderInvoiceList();
+          });
+        } else {
+          _proceed(reader.result);
         }
-        entry.loading = false;
-        renderInvoiceList();
-        runMergeIfReady();
       };
       reader.onerror = function () {
         entry.loading = false;
