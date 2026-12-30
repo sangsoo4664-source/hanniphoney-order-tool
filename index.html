@@ -1100,7 +1100,7 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         // 캄므는 1kg 단위만 판매. 옵션 "2+1"(증정 행사)이면 1kg 3개로 환산.
         pname = "홍합";
         popt = "1kg";
-        var hhPlus = String(row.option).match(/(\d+)\s*\+\s*(\d+)/);      // "2+1" → 2,1 (홍보문구 안에 있어도 인식)
+        var hhPlus = String(row.option).match(/(\d+)\s*[+＋]\s*(\d+)/);    // "2+1"/"2＋1"(전각) → 2,1 (홍보문구 안에 있어도 인식)
         var hhPieces;
         if (hhPlus) hhPieces = (parseInt(hhPlus[1], 10) || 0) + (parseInt(hhPlus[2], 10) || 0); // 2+1 = 3
         else { var hhKg = extractWeightKg(String(row.option).replace(/[☆★][^☆★]*[☆★]/g, " ")); hhPieces = (hhKg != null && hhKg > 0) ? hhKg : 1; } // 단순 Nkg (홍보문구 제거 후)
@@ -1114,10 +1114,13 @@ if(xr(e,"index.xml"))throw new Error("Unsupported NUMBERS 09 file");throw new Er
         var gopt = cleanOption(row.option);
         popt = /석화|굴/.test(gopt) ? gopt : (gtype + (gopt ? " " + gopt : ""));
       } else if (row.name.indexOf("꼬막") !== -1) {
-        // 캄므는 1kg 단위만 판매. 옵션 "2+1"(증정 행사)이면 1kg 3개로 환산.
-        pname = "벌교 새꼬막"; // 캄므 등록명(새꼬막). 주문이 '세꼬막'이어도 이 이름으로 발주
+        // 캄므 등록명 "벌교 새꼬막 {대·상·중·소}", 각 1kg 단위. 주문이 '세꼬막'이어도 이 이름으로 발주.
+        // 옵션 "2+1"(증정 행사)이면 1kg 3개로 환산. (사이즈를 빠뜨리면 캄므가 기본 소 사이즈로 보냄)
+        var kmText = String(row.name) + " " + String(row.option);
+        var kmSize = (kmText.match(/(대|상|중|소)\s*1?\s*kg/) || kmText.match(/(?:^|\s)(대|상|중|소)(?=\s|$)/) || [])[1] || "";
+        pname = kmSize ? ("벌교 새꼬막 " + kmSize) : "벌교 새꼬막";
         popt = "1kg";
-        var kmPlus = String(row.option).match(/(\d+)\s*\+\s*(\d+)/);      // "2+1" → 2,1 (홍보문구 안에 있어도 인식)
+        var kmPlus = String(row.option).match(/(\d+)\s*[+＋]\s*(\d+)/);    // "2+1"/"2＋1"(전각) → 2,1 (홍보문구 안에 있어도 인식)
         var kmPieces;
         if (kmPlus) kmPieces = (parseInt(kmPlus[1], 10) || 0) + (parseInt(kmPlus[2], 10) || 0); // 2+1 = 3
         else { var kmKg = extractWeightKg(String(row.option).replace(/[☆★][^☆★]*[☆★]/g, " ")); kmPieces = (kmKg != null && kmKg > 0) ? kmKg : 1; } // 단순 Nkg (홍보문구 제거 후)
